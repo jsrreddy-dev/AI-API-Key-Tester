@@ -1,15 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
+import type { Model, VerifyResult } from "@/lib/providers";
 
-type ProviderId = "openai" | "anthropic" | "gemini" | "groq" | "mistral" | "nvidia" | "cohere" | "perplexity" | "together" | "openrouter";
-
-interface Provider {
-  id: ProviderId;
-  name: string;
-}
-
-const PROVIDERS: Provider[] = [
+const PROVIDERS = [
   { id: "openai", name: "OpenAI" },
   { id: "anthropic", name: "Anthropic" },
   { id: "gemini", name: "Google Gemini" },
@@ -22,414 +16,282 @@ const PROVIDERS: Provider[] = [
   { id: "openrouter", name: "OpenRouter" },
 ];
 
-function estimateContextLimit(modelId: string) {
-  const id = modelId.toLowerCase();
-  if (id.includes('gpt-4o') || id.includes('gpt-4-turbo')) return "128,000 tokens";
-  if (id.includes('gpt-4')) return "8,192 tokens";
-  if (id.includes('gpt-3.5-turbo-16k')) return "16,385 tokens";
-  if (id.includes('gpt-3.5-turbo')) return "4,096 tokens";
-  if (id.includes('claude-3') || id.includes('claude-3.5')) return "200,000 tokens";
-  if (id.includes('gemini-1.5-pro')) return "2,000,000 tokens";
-  if (id.includes('gemini-1.5-flash')) return "1,000,000 tokens";
-  if (id.includes('gemini')) return "32,768 tokens";
-  if (id.includes('llama-3.1') || id.includes('llama3.1')) return "128,000 tokens";
-  if (id.includes('llama-3') || id.includes('llama3')) return "8,192 tokens";
-  if (id.includes('mixtral-8x22b')) return "65,536 tokens";
-  if (id.includes('mixtral')) return "32,768 tokens";
-  if (id.includes('mistral-large')) return "128,000 tokens";
-  if (id.includes('mistral')) return "8,192 tokens";
-  if (id.includes('deepseek')) return "128,000 tokens"; 
-  if (id.includes('qwen2') || id.includes('qwen-2')) return "128,000 tokens";
-  if (id.includes('gemma-2')) return "8,192 tokens";
-  if (id.includes('jamba-1.5-large')) return "256,000 tokens";
-  if (id.includes('jamba-1.5-mini')) return "256,000 tokens";
-  if (id.includes('sonar')) return "127,000 tokens";
-  if (id.includes('command-r-plus')) return "128,000 tokens";
-  if (id.includes('command-r')) return "128,000 tokens";
-  return "Unknown (Check provider docs)";
+const COLLAPSED_COUNT = 8;
+
+interface RequestError {
+  title: string;
+  message: string;
+}
+
+function errorTitle(status: number) {
+  if (status === 400) return "Check the key";
+  if (status === 401) return "Invalid or expired key";
+  if (status === 402) return "Out of credits";
+  if (status === 403) return "Key rejected or lacks permission";
+  if (status === 429) return "Rate limited or out of quota";
+  return "Couldn't verify the key";
+}
+
+async function postJson(url: string, body: object) {
+  const response = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  }).catch(() => null);
+  const data = await response?.json().catch(() => null);
+  return {
+    ok: Boolean(response?.ok && data),
+    status: response?.status ?? 0,
+    data,
+    message: data?.error ?? "Couldn't reach the server. Check your connection and try again.",
+  };
 }
 
 export default function Home() {
-  const [selectedProvider, setSelectedProvider] = useState<ProviderId>("openai");
+  const [provider, setProvider] = useState(PROVIDERS[0]);
   const [apiKey, setApiKey] = useState("");
   const [isLoading, setIsLoading] = useState(false);
-  const [result, setResult] = useState<any>(null);
-  const [error, setError] = useState<string | null>(null);
-  
-  const [showAllModels, setShowAllModels] = useState(false);
-  const [selectedModelDetails, setSelectedModelDetails] = useState<any>(null);
-  const [searchQuery, setSearchQuery] = useState("");
+  const [result, setResult] = useState<VerifyResult | null>(null);
+  const [error, setError] = useState<RequestError | null>(null);
 
-  // Live Chat State
+  const [showAllModels, setShowAllModels] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [modelDetails, setModelDetails] = useState<Model | null>(null);
+  const dialogRef = useRef<HTMLDialogElement>(null);
+
   const [chatModel, setChatModel] = useState("");
   const [chatMessage, setChatMessage] = useState("");
-  const [chatResponse, setChatResponse] = useState("");
+  const [chatResponse, setChatResponse] = useState<{ model: string; text: string } | null>(null);
   const [isChatLoading, setIsChatLoading] = useState(false);
   const [chatError, setChatError] = useState<string | null>(null);
 
+  // A result belongs to one provider and key. Keeping it after either changes would let
+  // the chat send this key to a different provider.
+  const clearResult = () => {
+    setResult(null);
+    setError(null);
+    setShowAllModels(false);
+    setSearchQuery("");
+    setChatMessage("");
+    setChatResponse(null);
+    setChatError(null);
+  };
+
   const handleTestKey = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!apiKey.trim()) {
-      setError("Please enter an API key.");
-      return;
-    }
-
+    clearResult();
     setIsLoading(true);
-    setError(null);
-    setResult(null);
-    setShowAllModels(false);
-    setSelectedModelDetails(null);
-    setSearchQuery("");
-    
-    // Reset chat
-    setChatModel("");
-    setChatMessage("");
-    setChatResponse("");
-    setChatError(null);
-
-    try {
-      const response = await fetch(`/api/verify/${selectedProvider}`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ apiKey }),
-      });
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(data.error || "Failed to verify API key");
-      }
-
-      setResult(data);
-      if (data.models && data.models.length > 0) {
-        setChatModel(data.models[0].id);
-      }
-    } catch (err: any) {
-      setError(err.message);
-    } finally {
-      setIsLoading(false);
+    const { ok, status, data, message } = await postJson(`/api/verify/${provider.id}`, { apiKey });
+    if (ok) {
+      const verified: VerifyResult = data;
+      setResult(verified);
+      setChatModel(verified.models.find((m) => m.chat)?.id ?? "");
+    } else {
+      setError({ title: errorTitle(status), message });
     }
+    setIsLoading(false);
   };
 
   const handleChatTest = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!chatMessage.trim() || !chatModel) return;
-
     setIsChatLoading(true);
     setChatError(null);
-    setChatResponse("");
-
-    try {
-      const response = await fetch("/api/chat", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          apiKey,
-          provider: selectedProvider,
-          model: chatModel,
-          message: chatMessage
-        }),
-      });
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(data.error || "Chat failed");
-      }
-
-      setChatResponse(data.response);
-    } catch (err: any) {
-      setChatError(err.message);
-    } finally {
-      setIsChatLoading(false);
-    }
+    setChatResponse(null);
+    const { ok, data, message } = await postJson("/api/chat", {
+      apiKey,
+      provider: provider.id,
+      model: chatModel,
+      message: chatMessage,
+    });
+    if (ok) setChatResponse({ model: chatModel, text: data.response || "The model returned no text." });
+    else setChatError(message);
+    setIsChatLoading(false);
   };
 
-  const filteredModels = result?.models?.filter((model: any) => 
-    model.id.toLowerCase().includes(searchQuery.toLowerCase())
-  ) || [];
+  const openDetails = (model: Model) => {
+    setModelDetails(model);
+    dialogRef.current?.showModal();
+  };
+
+  const models = result?.models ?? [];
+  const chatModels = models.filter((m) => m.chat);
+  const filteredModels = models.filter((m) => m.id.toLowerCase().includes(searchQuery.toLowerCase()));
+  const isCollapsible = !searchQuery && filteredModels.length > COLLAPSED_COUNT;
+  const visibleModels = isCollapsible && !showAllModels ? filteredModels.slice(0, COLLAPSED_COUNT) : filteredModels;
 
   return (
-    <main style={{ padding: "4rem 2rem", maxWidth: "800px", margin: "0 auto", width: "100%" }}>
-      <div className="animate-fade-in" style={{ textAlign: "center", marginBottom: "3rem" }}>
-        <h1 style={{ fontSize: "3rem", marginBottom: "1rem" }}>
-          <span className="glow-text">AI API Key</span> Tester
-        </h1>
-        <p style={{ color: "var(--text-secondary)", fontSize: "1.1rem", maxWidth: "500px", margin: "0 auto" }}>
-          Securely validate your API keys from various AI providers. Keys are never stored, they are only used once to verify access.
+    <main className="page">
+      <header className="intro">
+        <h1>AI API Key Tester</h1>
+        <p>
+          Check whether a key works, see which models it unlocks, and send a test message. Keys go only to the provider
+          you pick and are never stored.
         </p>
-      </div>
+      </header>
 
-      <div className="glass-panel animate-fade-in delay-100" style={{ padding: "2rem" }}>
-        <form onSubmit={handleTestKey}>
-          <div style={{ marginBottom: "1.5rem" }}>
-            <label style={{ display: "block", marginBottom: "0.75rem", fontWeight: "500" }}>
-              Select AI Provider
-            </label>
-            <div className="provider-grid">
-              {PROVIDERS.map((provider) => (
-                <div
-                  key={provider.id}
-                  className={`provider-card ${selectedProvider === provider.id ? "selected" : ""}`}
-                  onClick={() => setSelectedProvider(provider.id)}
-                >
-                  {provider.name}
-                </div>
-              ))}
-            </div>
+      <form className="panel" onSubmit={handleTestKey}>
+        <fieldset disabled={isLoading || isChatLoading}>
+          <legend>AI provider</legend>
+          <div className="provider-grid">
+            {PROVIDERS.map((p) => (
+              <label key={p.id} className="provider-card">
+                <input
+                  type="radio"
+                  name="provider"
+                  value={p.id}
+                  checked={provider.id === p.id}
+                  onChange={() => {
+                    setProvider(p);
+                    clearResult();
+                  }}
+                />
+                {p.name}
+              </label>
+            ))}
           </div>
 
-          <div style={{ marginBottom: "2rem" }}>
-            <label htmlFor="apiKey" style={{ display: "block", marginBottom: "0.75rem", fontWeight: "500" }}>
-              API Key
-            </label>
-            <input
-              id="apiKey"
-              type="password"
-              className="modern-input"
-              placeholder={`Enter your ${PROVIDERS.find(p => p.id === selectedProvider)?.name} API Key`}
-              value={apiKey}
-              onChange={(e) => setApiKey(e.target.value)}
-              autoComplete="off"
-              spellCheck="false"
-            />
-          </div>
+          <label htmlFor="apiKey" className="field-label">
+            API key
+          </label>
+          <input
+            id="apiKey"
+            type="password"
+            className="input"
+            placeholder={`Paste your ${provider.name} key`}
+            value={apiKey}
+            onChange={(e) => {
+              setApiKey(e.target.value);
+              clearResult();
+            }}
+            autoComplete="off"
+            spellCheck="false"
+          />
 
-          <button
-            type="submit"
-            className="modern-button"
-            style={{ width: "100%" }}
-            disabled={isLoading || !apiKey.trim()}
-          >
-            {isLoading ? "Verifying..." : "Test API Key"}
+          <button type="submit" className="button" disabled={!apiKey.trim()}>
+            {isLoading ? "Testing…" : "Test key"}
           </button>
-        </form>
-      </div>
+        </fieldset>
+      </form>
 
-      {/* Error Message */}
-      {error && (
-        <div className="glass-panel animate-fade-in" style={{ padding: "1.5rem", marginTop: "2rem", borderLeft: "4px solid var(--error-color)" }}>
-          <div className="status-badge status-error" style={{ marginBottom: "1rem" }}>
-            <div className="status-dot"></div>
-            Invalid or Expired Key
-          </div>
-          <p style={{ color: "var(--error-color)", fontSize: "0.95rem" }}>{error}</p>
-        </div>
-      )}
+      <div aria-live="polite">
+        {error && (
+          <section className="panel reveal">
+            <h2 className="status status-error">{error.title}</h2>
+            <p className="wrap">{error.message}</p>
+          </section>
+        )}
 
-      {/* Success Result */}
-      {result && (
-        <div className="glass-panel animate-fade-in" style={{ padding: "1.5rem", marginTop: "2rem", borderLeft: "4px solid var(--success-color)" }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "1.5rem" }}>
-            <div className="status-badge status-success">
-              <div className="status-dot"></div>
-              Valid Key
+        {result && (
+          <section className="panel reveal">
+            <div className="row">
+              <h2 className="status status-success">Valid key</h2>
+              <span className="muted">{result.provider}</span>
             </div>
-            {result.provider && (
-              <span style={{ color: "var(--text-secondary)", fontSize: "0.9rem", fontWeight: "600" }}>
-                {result.provider}
-              </span>
-            )}
-          </div>
-          
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "1rem" }}>
-            {result.models && result.models.length > 0 && (
-              <div style={{ gridColumn: "1 / -1", background: "rgba(0,0,0,0.2)", padding: "1.5rem", borderRadius: "12px" }}>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "1rem", flexWrap: "wrap", gap: "1rem" }}>
-                  <h3 style={{ fontSize: "1rem", color: "var(--text-secondary)", margin: 0 }}>
-                    Available Models ({filteredModels.length}{searchQuery ? ` of ${result.models.length}` : ""})
+            <p className="account">{result.accountInfo}</p>
+
+            {models.length > 0 && (
+              <div className="section">
+                <div className="row">
+                  <h3>
+                    Models ({filteredModels.length}
+                    {searchQuery && ` of ${models.length}`})
                   </h3>
-                  <input 
-                    type="text" 
-                    placeholder="Search models..." 
+                  <input
+                    type="search"
+                    aria-label="Search models"
+                    placeholder="Search models"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    className="modern-input"
-                    style={{ width: "200px", padding: "8px 12px", fontSize: "0.85rem", background: "rgba(0,0,0,0.3)" }}
+                    className="input input-search"
                   />
                 </div>
-                
-                {filteredModels.length === 0 ? (
-                  <p style={{ color: "var(--text-secondary)", fontSize: "0.9rem" }}>No models found matching "{searchQuery}".</p>
-                ) : (
-                  <div style={{ display: "flex", flexWrap: "wrap", gap: "8px" }}>
-                    {(showAllModels || searchQuery ? filteredModels : filteredModels.slice(0, 8)).map((model: any) => (
-                      <button 
-                        key={model.id}
-                        onClick={() => setSelectedModelDetails(model)}
-                        style={{ 
-                          background: "rgba(255,255,255,0.05)", 
-                          padding: "6px 10px", 
-                          borderRadius: "6px", 
-                          fontSize: "0.85rem", 
-                          border: "1px solid rgba(255,255,255,0.1)",
-                          color: "var(--text-primary)",
-                          cursor: "pointer",
-                          transition: "all 0.2s"
-                        }}
-                        onMouseOver={(e) => e.currentTarget.style.background = "rgba(255,255,255,0.1)"}
-                        onMouseOut={(e) => e.currentTarget.style.background = "rgba(255,255,255,0.05)"}
-                      >
-                        {model.id}
-                      </button>
-                    ))}
-                    {!showAllModels && !searchQuery && filteredModels.length > 8 && (
-                      <button 
-                        onClick={() => setShowAllModels(true)}
-                        style={{ 
-                          padding: "6px 10px", 
-                          fontSize: "0.85rem", 
-                          color: "var(--text-secondary)",
-                          background: "transparent",
-                          border: "1px dashed rgba(255,255,255,0.2)",
-                          borderRadius: "6px",
-                          cursor: "pointer"
-                        }}
-                      >
-                        +{filteredModels.length - 8} more
-                      </button>
-                    )}
-                    {showAllModels && !searchQuery && filteredModels.length > 8 && (
-                      <button 
-                        onClick={() => setShowAllModels(false)}
-                        style={{ 
-                          padding: "6px 10px", 
-                          fontSize: "0.85rem", 
-                          color: "var(--text-secondary)",
-                          background: "transparent",
-                          border: "1px dashed rgba(255,255,255,0.2)",
-                          borderRadius: "6px",
-                          cursor: "pointer"
-                        }}
-                      >
-                        Show less
-                      </button>
-                    )}
-                  </div>
-                )}
+                {filteredModels.length === 0 && <p className="muted">No models match “{searchQuery}”.</p>}
+                <div className="chips">
+                  {visibleModels.map((model) => (
+                    <button key={model.id} type="button" className="chip" onClick={() => openDetails(model)}>
+                      {model.id}
+                    </button>
+                  ))}
+                  {isCollapsible && (
+                    <button type="button" className="chip chip-toggle" onClick={() => setShowAllModels(!showAllModels)}>
+                      {showAllModels ? "Show less" : `Show ${filteredModels.length - COLLAPSED_COUNT} more`}
+                    </button>
+                  )}
+                </div>
               </div>
             )}
 
-            {/* Live Chat Test Section */}
-            {result.models && result.models.length > 0 && (
-              <div style={{ gridColumn: "1 / -1", background: "rgba(0,0,0,0.2)", padding: "1.5rem", borderRadius: "12px", marginTop: "0.5rem" }}>
-                <h3 style={{ fontSize: "1rem", color: "var(--text-secondary)", marginBottom: "1rem" }}>
-                  Live Chat Test
-                </h3>
-                <form onSubmit={handleChatTest} style={{ display: "flex", flexDirection: "column", gap: "1rem" }}>
-                  <div style={{ display: "flex", gap: "1rem" }}>
-                    <select 
-                      className="modern-input modern-select" 
-                      style={{ flex: 1, background: "rgba(0,0,0,0.3)" }}
+            {chatModels.length > 0 && (
+              <div className="section">
+                <h3>Send a test message</h3>
+                <form onSubmit={handleChatTest}>
+                  <fieldset className="chat-form" disabled={isChatLoading}>
+                    <select
+                      className="input"
+                      aria-label="Chat model"
                       value={chatModel}
                       onChange={(e) => setChatModel(e.target.value)}
                     >
-                      {result.models.map((m: any) => (
-                        <option key={m.id} value={m.id}>{m.id}</option>
+                      {chatModels.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.id}
+                        </option>
                       ))}
                     </select>
-                  </div>
-                  
-                  <div style={{ display: "flex", gap: "1rem" }}>
-                    <input 
-                      type="text" 
-                      className="modern-input" 
-                      placeholder="Say hello to test generation..." 
-                      style={{ flex: 3, background: "rgba(0,0,0,0.3)" }}
+                    <input
+                      type="text"
+                      className="input"
+                      aria-label="Message"
+                      placeholder="Say hello"
                       value={chatMessage}
                       onChange={(e) => setChatMessage(e.target.value)}
                     />
-                    <button 
-                      type="submit" 
-                      className="modern-button" 
-                      style={{ flex: 1, padding: "8px 16px" }}
-                      disabled={isChatLoading || !chatMessage.trim()}
-                    >
-                      {isChatLoading ? "Sending..." : "Send"}
+                    <button type="submit" className="button" disabled={!chatMessage.trim()}>
+                      {isChatLoading ? "Sending…" : "Send"}
                     </button>
-                  </div>
+                  </fieldset>
                 </form>
 
-                {chatError && (
-                  <div style={{ marginTop: "1rem", padding: "1rem", background: "var(--error-bg)", color: "var(--error-color)", borderRadius: "8px", fontSize: "0.9rem", border: "1px solid rgba(248, 113, 113, 0.2)" }}>
-                    <strong>Chat Failed:</strong> {chatError}
-                  </div>
-                )}
-
+                {chatError && <p className="reply reply-error wrap">{chatError}</p>}
                 {chatResponse && (
-                  <div style={{ marginTop: "1rem", padding: "1.5rem", background: "rgba(255,255,255,0.05)", borderRadius: "12px", border: "1px solid rgba(255,255,255,0.1)" }}>
-                    <div style={{ fontSize: "0.85rem", color: "var(--accent-color)", marginBottom: "0.5rem", fontWeight: "600" }}>{chatModel} says:</div>
-                    <div style={{ fontSize: "0.95rem", lineHeight: "1.5", whiteSpace: "pre-wrap" }}>
-                      {chatResponse}
-                    </div>
+                  <div className="reply wrap">
+                    <strong>{chatResponse.model}</strong>
+                    <p>{chatResponse.text}</p>
                   </div>
                 )}
               </div>
             )}
-            
-            {result.contextLimit && (
-              <div style={{ background: "rgba(0,0,0,0.2)", padding: "1rem", borderRadius: "12px" }}>
-                <h3 style={{ fontSize: "0.9rem", color: "var(--text-secondary)", marginBottom: "0.5rem" }}>Provider Default Context Limit</h3>
-                <p style={{ fontSize: "1.1rem", fontWeight: "600" }}>{result.contextLimit}</p>
-              </div>
-            )}
-            
-            {result.accountInfo && (
-              <div style={{ background: "rgba(0,0,0,0.2)", padding: "1rem", borderRadius: "12px" }}>
-                <h3 style={{ fontSize: "0.9rem", color: "var(--text-secondary)", marginBottom: "0.5rem" }}>Account Details</h3>
-                <p style={{ fontSize: "0.95rem", whiteSpace: "pre-wrap", lineHeight: "1.5" }}>{result.accountInfo}</p>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
+          </section>
+        )}
+      </div>
 
-      {/* Model Details Modal */}
-      {selectedModelDetails && (
-        <div style={{
-          position: "fixed",
-          top: 0, left: 0, right: 0, bottom: 0,
-          backgroundColor: "rgba(0,0,0,0.6)",
-          backdropFilter: "blur(4px)",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          zIndex: 1000,
-          padding: "2rem"
-        }} onClick={() => setSelectedModelDetails(null)}>
-          <div 
-            className="glass-panel animate-fade-in"
-            style={{ padding: "2rem", width: "100%", maxWidth: "600px", maxHeight: "80vh", overflowY: "auto", position: "relative" }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <button 
-              onClick={() => setSelectedModelDetails(null)}
-              style={{ position: "absolute", top: "1.5rem", right: "1.5rem", background: "transparent", border: "none", color: "var(--text-secondary)", cursor: "pointer", fontSize: "1.5rem" }}
-            >
-              &times;
-            </button>
-            <h2 style={{ marginBottom: "0.5rem", fontSize: "1.5rem", paddingRight: "2rem" }}>
-              {selectedModelDetails.id}
-            </h2>
-            <div style={{ display: "inline-block", background: "rgba(99, 102, 241, 0.15)", color: "var(--accent-color)", padding: "4px 10px", borderRadius: "16px", fontSize: "0.8rem", fontWeight: "600", marginBottom: "1.5rem", border: "1px solid rgba(99, 102, 241, 0.3)" }}>
-              Context Limit: {selectedModelDetails.details?.context_window 
-                ? `${selectedModelDetails.details.context_window.toLocaleString()} tokens` 
-                : estimateContextLimit(selectedModelDetails.id)}
+      <dialog
+        ref={dialogRef}
+        aria-labelledby="model-title"
+        onClick={(e) => {
+          if (e.target === e.currentTarget) e.currentTarget.close();
+        }}
+      >
+        {modelDetails && (
+          <div className="dialog-body">
+            <div className="row">
+              <h2 id="model-title" className="wrap">
+                {modelDetails.id}
+              </h2>
+              <button type="button" className="chip" onClick={() => dialogRef.current?.close()}>
+                Close
+              </button>
             </div>
-            
-            <div style={{ background: "rgba(0,0,0,0.3)", padding: "1rem", borderRadius: "8px", overflowX: "auto" }}>
-              <pre style={{ margin: 0, fontSize: "0.85rem", color: "var(--text-secondary)", fontFamily: "var(--font-geist-mono), monospace", whiteSpace: "pre-wrap", wordWrap: "break-word" }}>
-                {JSON.stringify({
-                  ...selectedModelDetails.details,
-                  context_limit_estimate: selectedModelDetails.details?.context_window ? undefined : estimateContextLimit(selectedModelDetails.id)
-                }, null, 2)}
-              </pre>
-            </div>
+            <p className="muted">
+              Context limit:{" "}
+              {modelDetails.contextLimit
+                ? `${modelDetails.contextLimit.toLocaleString("en-US")} tokens`
+                : "not reported by this provider"}
+            </p>
+            <pre>{JSON.stringify(modelDetails.details, null, 2)}</pre>
           </div>
-        </div>
-      )}
+        )}
+      </dialog>
     </main>
   );
 }

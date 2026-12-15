@@ -1,36 +1,49 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# AI API Key Tester
 
-## Getting Started
+Paste an API key to check whether it works, see which models it unlocks, and send a test message.
 
-First, run the development server:
+![A verified Groq key with its models listed (sample data)](docs/screenshot.png)
+
+*Screenshot uses sample data.*
+
+## Features
+
+- **Ten providers:** OpenAI, Anthropic, Google Gemini, Groq, Mistral AI, NVIDIA, Cohere, Perplexity, Together AI and OpenRouter.
+- **Specific errors:** tells an invalid key apart from one that is rate limited, out of credits or missing permissions.
+- **Model browser:** search the models a key can use, with context limits taken from the provider's own data.
+- **Live test:** send a message to any chat model the key unlocks. This uses a small amount of the key's credit.
+
+## How keys are handled
+
+The browser sends the key to this app's server, which forwards it to the selected provider. It is not stored or logged. Malformed keys are rejected before any request is made, and changing the provider or key clears the previous result so a key can't be sent to the wrong provider.
+
+Some providers publish their model list without authentication, so listing models doesn't prove a key is valid. For NVIDIA and OpenRouter the app checks the key against an endpoint that requires it.
+
+## Run it locally
+
+Requires Node.js 22.18 or later.
 
 ```bash
+npm install
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open [http://localhost:3000](http://localhost:3000).
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+```bash
+npm test      # provider logic, with mocked responses
+npm run lint
+npm run build
+```
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Structure
 
-## Learn More
+- `src/lib/providers.ts`: provider configuration, key verification and chat
+- `src/app/api/`: thin route handlers around it
+- `src/app/page.tsx`: the interface
 
-To learn more about Next.js, take a look at the following resources:
+Built with Next.js, React and TypeScript.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## License
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+[Apache 2.0](LICENSE)

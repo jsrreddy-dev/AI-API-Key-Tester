@@ -1,20 +1,8 @@
 "use client";
 
 import { useRef, useState } from "react";
+import { PROVIDER_LIST, searchProviders } from "@/lib/catalog";
 import type { Model, VerifyResult } from "@/lib/providers";
-
-const PROVIDERS = [
-  { id: "openai", name: "OpenAI" },
-  { id: "anthropic", name: "Anthropic" },
-  { id: "gemini", name: "Google Gemini" },
-  { id: "groq", name: "Groq" },
-  { id: "mistral", name: "Mistral AI" },
-  { id: "nvidia", name: "NVIDIA" },
-  { id: "cohere", name: "Cohere" },
-  { id: "perplexity", name: "Perplexity" },
-  { id: "together", name: "Together AI" },
-  { id: "openrouter", name: "OpenRouter" },
-];
 
 const COLLAPSED_COUNT = 8;
 
@@ -48,7 +36,8 @@ async function postJson(url: string, body: object) {
 }
 
 export default function Home() {
-  const [provider, setProvider] = useState(PROVIDERS[0]);
+  const [provider, setProvider] = useState(PROVIDER_LIST[0]);
+  const [providerQuery, setProviderQuery] = useState("");
   const [apiKey, setApiKey] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [result, setResult] = useState<VerifyResult | null>(null);
@@ -113,6 +102,7 @@ export default function Home() {
     dialogRef.current?.showModal();
   };
 
+  const matchingProviders = searchProviders(providerQuery);
   const models = result?.models ?? [];
   const chatModels = models.filter((m) => m.chat);
   const filteredModels = models.filter((m) => m.id.toLowerCase().includes(searchQuery.toLowerCase()));
@@ -132,8 +122,22 @@ export default function Home() {
       <form className="panel" onSubmit={handleTestKey}>
         <fieldset disabled={isLoading || isChatLoading}>
           <legend>AI provider</legend>
-          <div className="provider-grid">
-            {PROVIDERS.map((p) => (
+          <input
+            type="search"
+            className="input"
+            aria-label="Search providers"
+            placeholder="Search providers"
+            value={providerQuery}
+            onChange={(e) => setProviderQuery(e.target.value)}
+            onKeyDown={(e) => {
+              // Enter would submit the form and send the key to the provider selected earlier.
+              if (e.key === "Enter") e.preventDefault();
+            }}
+          />
+          {/* Keyed by the query so a new search starts at the best match, not at the old scroll position. */}
+          <div key={providerQuery} className="provider-list">
+            {matchingProviders.length === 0 && <p className="muted">No providers match “{providerQuery}”.</p>}
+            {matchingProviders.map((p) => (
               <label key={p.id} className="provider-card">
                 <input
                   type="radio"
@@ -151,13 +155,13 @@ export default function Home() {
           </div>
 
           <label htmlFor="apiKey" className="field-label">
-            API key
+            {provider.name} API key
           </label>
           <input
             id="apiKey"
             type="password"
             className="input"
-            placeholder={`Paste your ${provider.name} key`}
+            placeholder="Paste your key"
             value={apiKey}
             onChange={(e) => {
               setApiKey(e.target.value);
@@ -292,6 +296,8 @@ export default function Home() {
           </div>
         )}
       </dialog>
+
+      <p className="provider-count">{PROVIDER_LIST.length} providers</p>
     </main>
   );
 }

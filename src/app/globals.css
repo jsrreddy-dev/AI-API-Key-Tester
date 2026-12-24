@@ -135,25 +135,44 @@ legend,
   font-weight: 500;
 }
 
-.provider-grid {
+/* Ten providers fit at once: five rows of two, or ten rows of one on a phone. */
+.provider-list {
+  --rows: 5;
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
-  gap: 0.625rem;
-  margin-bottom: 1.5rem;
+  grid-template-columns: repeat(2, 1fr);
+  grid-auto-rows: 44px;
+  align-content: start;
+  gap: 0.5rem;
+  height: calc(var(--rows) * 44px + (var(--rows) - 1) * 0.5rem + 8px);
+  margin: 0.75rem 0 1.5rem;
+  padding: 4px 0.75rem 4px 4px;
+  overflow-y: scroll;
+  scrollbar-color: var(--muted) var(--raised);
+}
+
+.provider-list > .muted {
+  grid-column: 1 / -1;
+}
+
+.provider-count {
+  position: fixed;
+  bottom: 1rem;
+  left: 1rem;
+  color: var(--muted);
+  font-size: 0.875rem;
 }
 
 .provider-card {
   position: relative;
-  display: grid;
-  place-items: center;
-  min-height: 44px;
-  padding: 0.5rem;
+  display: flex;
+  align-items: center;
+  padding: 0 0.875rem;
   background: var(--raised);
   border: 1px solid var(--border);
   border-radius: 10px;
   font-size: 0.925rem;
   font-weight: 500;
-  text-align: center;
+  line-height: 1.2;
   cursor: pointer;
   transition: background-color 0.15s, border-color 0.15s;
 }
@@ -360,9 +379,18 @@ dialog::backdrop {
   white-space: pre-wrap;
 }
 
+/* Below this width the corner would overlap the panels, so the count sits under them. */
+@media (max-width: 1000px) {
+  .provider-count {
+    position: static;
+    margin-top: 1.5rem;
+  }
+}
+
 @media (max-width: 640px) {
-  .provider-grid {
-    grid-template-columns: repeat(2, 1fr);
+  .provider-list {
+    --rows: 10;
+    grid-template-columns: 1fr;
   }
 
   .input-search {

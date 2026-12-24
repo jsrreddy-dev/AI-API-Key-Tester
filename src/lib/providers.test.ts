@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
+import { PROVIDER_LIST, PROVIDERS, searchProviders } from "./catalog.ts";
 import { chat, verifyKey } from "./providers.ts";
 
 const realFetch = globalThis.fetch;
@@ -66,4 +67,35 @@ test("chat reads Perplexity's message output and skips search results", async ()
     Response.json({ output: [{ type: "search_results" }, { type: "message", content: [{ text: "hi" }] }] }),
   );
   assert.equal(await chat("perplexity", "key", "perplexity/sonar", "hello"), "hi");
+});
+
+test("a probe about a made-up model accepts the key only when auth passed", async () => {
+  const wally = (status: number) =>
+    mockFetch((url) => (url.endsWith("/models") ? Response.json({ data: [{ id: "a" }] }) : Response.json({}, { status })));
+  wally(401);
+  await assert.rejects(verifyKey("wally", "fake"), { status: 401 });
+  wally(404);
+  assert.equal((await verifyKey("wally", "real")).models.length, 1);
+});
+
+test("a service without a chat API gets its key checked but no test messages", async () => {
+  mockFetch(() => Response.json({ projects: [] }));
+  assert.deepEqual((await verifyKey("deepgram", "key")).models, []);
+  await assert.rejects(chat("deepgram", "key", "model", "hi"), { status: 400 });
+});
+
+test("every provider is listed once, and only over HTTPS", () => {
+  assert.equal(new Set(PROVIDER_LIST.map((p) => p.id)).size, Object.keys(PROVIDERS).length);
+  assert.equal(PROVIDER_LIST.length, Object.keys(PROVIDERS).length);
+  for (const { baseUrl, accountUrl } of Object.values(PROVIDERS)) {
+    assert.match(baseUrl ?? accountUrl ?? "", /^https:/);
+  }
+});
+
+test("provider search puts the best match first", () => {
+  assert.equal(searchProviders(" Claude ")[0].id, "anthropic");
+  assert.equal(searchProviders("grok")[0].id, "xai");
+  assert.equal(searchProviders("open")[0].id, "openai");
+  assert.equal(searchProviders("zzzz").length, 0);
+  assert.equal(searchProviders("").length, PROVIDER_LIST.length);
 });
